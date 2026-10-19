@@ -157,13 +157,15 @@ def format_page_path(path):
         return f"{PAGE_LABELS[p]} [{p}]"
     return f"📄 {p}"
 
-def format_duration(seconds_val):
+def format_duration(seconds_val, is_bot=False):
     try:
         sec = int(round(float(seconds_val)))
     except (ValueError, TypeError):
         sec = 0
+    if is_bot and sec <= 0:
+        return "🤖 Automatyczny skan (0 sek.)"
     if sec <= 0:
-        return "< 5 sek. (krótkie wejście)"
+        return "👀 Szybki podgląd (bez kliknięć)"
     if sec < 60:
         return f"⏱️ {sec} sek."
     mins = sec // 60
@@ -171,6 +173,39 @@ def format_duration(seconds_val):
     if rem == 0:
         return f"⏱️ {mins} min"
     return f"⏱️ {mins} min {rem} sek."
+
+BOT_DATACENTER_CITIES = {
+    "ashburn", "boardman", "council bluffs", "the dalles", "north charleston",
+    "columbus", "boydton", "des moines", "quincy", "cheyenne", "hillsboro",
+    "santa clara", "san jose", "mountain view", "menlo park", "forest city",
+    "prineville", "altoona", "piscataway", "clifton", "chaska", "falkenstein",
+    "gravelines", "roubaix", "st ghislain", "eemshaven", "middenmeer", "lulea",
+}
+
+def is_probable_bot(city, country, os_name, sm, eng_sec):
+    c_low = (city or "").strip().lower()
+    cnt_low = (country or "").strip().lower()
+    os_low = (os_name or "").strip().lower()
+    sm_low = (sm or "").strip().lower()
+    try:
+        sec = float(eng_sec or 0)
+    except (ValueError, TypeError):
+        sec = 0.0
+
+    # 1. Znane zagłębia serwerowni (AWS, Google Cloud, OpenAI, Meta, Hetzner, OVH)
+    if c_low in BOT_DATACENTER_CITIES:
+        return True
+
+    # 2. System Linux + wejście bezpośrednie + 0 sekund zaangażowania (Headless Chrome / skaner)
+    if "linux" in os_low and ("(direct)" in sm_low or not sm_low or sm_low == "(not set)") and sec <= 0:
+        return True
+
+    # 3. Wejścia bezpośrednie z USA / Azji / Irlandii z czasem 0 sek. (automatyczne skanery domen i boty AI)
+    if cnt_low in ("united states", "usa", "china", "singapore", "ireland", "russia", "seychelles", "hong kong", "brazil", "india"):
+        if ("(direct)" in sm_low or not sm_low or sm_low == "(not set)") and sec <= 0:
+            return True
+
+    return False
 
 # --- BAZA WSPÓŁRZĘDNYCH GŁÓWNYCH MIAST ---
 CITY_COORDS = {
@@ -715,14 +750,18 @@ def fetch_ga4_data(days=7, is_today=False):
                 else:
                     loc_str = f"Nieznane miasto ({c_name_pl}) {c_flag}"
 
+                bot_flag = is_probable_bot(c_city, c_country, os_val, sm_val, eng_sec)
+
                 visitor_log.append({
                     "Data i godzina": format_ga_datetime(dt_raw),
+                    "Kto to?": "🤖 Bot / Skaner" if bot_flag else "👤 Człowiek",
                     "Lokalizacja": loc_str,
                     "System i urządzenie": format_os_device(os_val, dev_val),
                     "Skąd przyszedł": format_source_medium(sm_val),
                     "Oglądana strona": format_page_path(page_val),
-                    "Czas na stronie": format_duration(eng_sec),
+                    "Czas na stronie": format_duration(eng_sec, is_bot=bot_flag),
                     "Odsłony": views_cnt,
+                    "is_bot": bot_flag,
                 })
         except Exception:
             visitor_log = []
@@ -1031,10 +1070,32 @@ if ga_cities:
 # --- DZIENNIK OSTATNICH WEJŚĆ (KROK PO KROKU) ---
 st.markdown("---")
 st.markdown("### 📋 Dziennik ostatnich wejść — krok po kroku")
-st.caption("Chronologiczna historia pojedynczych wizyt: dokładna godzina, miasto, system (iPhone/Android/Windows), dokładne źródło wejścia, oglądana wersja językowa oraz czas spędzony na stronie.")
+st.caption("Chronologiczna historia pojedynczych wizyt: dokładna godzina, automatyczne rozpoznanie (Człowiek vs Bot), miasto, system (iPhone/Android/Windows), źródło wejścia, oglądana wersja językowa oraz czas spędzony na stronie.")
 
 if ga_visitor_log:
     df_log = pd.DataFrame(ga_visitor_log)
+    total_entries = len(df_log)
+    bots_count = int(df_log["is_bot"].sum()) if "is_bot" in df_log.columns else 0
+    humans_count = total_entries - bots_count
+
+    col_toggle, col_stats = st.columns([2, 2])
+    with col_toggle:
+        hide_bots = st.toggle(
+            "🛡️ Ukryj roboty i skanery serwerowe (pokaż tylko prawdziwych ludzi)",
+            value=True
+        )
+    with col_stats:
+        st.markdown(
+            f"<div style='padding-top: 6px; font-size: 0.9rem; color: #cbd5e1;'>"
+            f"Wykryto w tym okresie: <b style='color: #10b981;'>👤 {humans_count} wizyt ludzi</b> &nbsp;•&nbsp; "
+            f"<b style='color: #f59e0b;'>🤖 {bots_count} skanów robotów</b>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+
+    if hide_bots and "is_bot" in df_log.columns:
+        df_log = df_log[~df_log["is_bot"]]
+
     search_query = st.text_input(
         "🔍 Filtruj dziennik (np. wpisz miasto, iPhone, Android, Facebook, ChatGPT, DE, EN...):",
         value="",
@@ -1045,8 +1106,9 @@ if ga_visitor_log:
         mask = df_log.astype(str).apply(lambda col: col.str.lower().str.contains(q, na=False)).any(axis=1)
         df_log = df_log[mask]
 
+    display_cols = [c for c in df_log.columns if c != "is_bot"]
     st.dataframe(
-        df_log,
+        df_log[display_cols],
         hide_index=True,
         use_container_width=True,
         height=420,
