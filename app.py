@@ -79,6 +79,99 @@ CHANNEL_TRANSLATION = {
     "Unassigned": "Inne źródło",
 }
 
+def format_os_device(os_name, dev_cat):
+    os_str = (os_name or "").strip()
+    dev_str = (dev_cat or "").strip().lower()
+    if "mobile" in dev_str:
+        dev_pl = "Smartfon"
+    elif "desktop" in dev_str:
+        dev_pl = "Komputer"
+    elif "tablet" in dev_str:
+        dev_pl = "Tablet"
+    else:
+        dev_pl = dev_cat or "Urządzenie"
+
+    os_low = os_str.lower()
+    if "ios" in os_low:
+        return f"🍎 iPhone / iOS ({dev_pl})"
+    elif "android" in os_low:
+        return f"🤖 Android ({dev_pl})"
+    elif "windows" in os_low:
+        return f"🪟 Windows ({dev_pl})"
+    elif "mac" in os_low:
+        return f"🍏 macOS ({dev_pl})"
+    elif "linux" in os_low:
+        return f"🐧 Linux ({dev_pl})"
+    elif os_str and os_str != "(not set)":
+        return f"🖥️ {os_str} ({dev_pl})"
+    return f"📱 {dev_pl}"
+
+def format_source_medium(sm):
+    if not sm or sm == "(not set)":
+        return "🔗 Bezpośrednio"
+    sm_low = sm.lower()
+    if "(direct)" in sm_low:
+        return "🔗 Bezpośrednio (wpisany adres)"
+    if "facebook" in sm_low or "fb." in sm_low:
+        return "📘 Facebook"
+    if "instagram" in sm_low:
+        return "📸 Instagram"
+    if "chatgpt" in sm_low or "openai" in sm_low:
+        return "🤖 ChatGPT (AI)"
+    if "google" in sm_low and "organic" in sm_low:
+        return "🔍 Google (Wyszukiwarka)"
+    if "google" in sm_low and ("cpc" in sm_low or "paid" in sm_low):
+        return "📢 Google Ads (Reklama)"
+    if "bing" in sm_low:
+        return "🔍 Bing (Wyszukiwarka)"
+    if "linkedin" in sm_low:
+        return "💼 LinkedIn"
+    if "youtube" in sm_low:
+        return "▶️ YouTube"
+    if "tiktok" in sm_low:
+        return "🎵 TikTok"
+    return f"🌐 {sm}"
+
+PAGE_LABELS = {
+    "/": "🇵🇱 Strona główna (PL)",
+    "/index.html": "🇵🇱 Strona główna (PL)",
+    "/index-en": "🇬🇧 Wersja angielska (EN)",
+    "/index-en.html": "🇬🇧 Wersja angielska (EN)",
+    "/index-de": "🇩🇪 Wersja niemiecka (DE)",
+    "/index-de.html": "🇩🇪 Wersja niemiecka (DE)",
+    "/index-fr": "🇫🇷 Wersja francuska (FR)",
+    "/index-fr.html": "🇫🇷 Wersja francuska (FR)",
+    "/index-cs": "🇨🇿 Wersja czeska (CZ)",
+    "/index-cs.html": "🇨🇿 Wersja czeska (CZ)",
+    "/index-sk": "🇸🇰 Wersja słowacka (SK)",
+    "/index-sk.html": "🇸🇰 Wersja słowacka (SK)",
+    "/index-ua": "🇺🇦 Wersja ukraińska (UA)",
+    "/index-ua.html": "🇺🇦 Wersja ukraińska (UA)",
+}
+
+def format_page_path(path):
+    if not path or path == "(not set)":
+        return "🇵🇱 Strona główna (PL)"
+    p = path.strip()
+    if p in PAGE_LABELS:
+        return f"{PAGE_LABELS[p]} [{p}]"
+    return f"📄 {p}"
+
+def format_duration(seconds_val):
+    try:
+        sec = int(round(float(seconds_val)))
+    except (ValueError, TypeError):
+        sec = 0
+    if sec <= 0:
+        return "< 5 sek. (krótkie wejście)"
+    if sec < 60:
+        return f"⏱️ {sec} sek."
+    mins = sec // 60
+    rem = sec % 60
+    if rem == 0:
+        return f"⏱️ {mins} min"
+    return f"⏱️ {mins} min {rem} sek."
+
 # --- BAZA WSPÓŁRZĘDNYCH GŁÓWNYCH MIAST ---
 CITY_COORDS = {
     "warszawa": (52.2297, 21.0122), "warsaw": (52.2297, 21.0122),
@@ -354,102 +447,76 @@ def fetch_cloudflare_data(days=7, is_today=False):
       }
     }
     """
-    url = "https://api.cloudflare.com/client/v4/graphql"
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    payload = {"query": query, "variables": {"zoneTag": zone_id, "startDate": start_date, "endDate": end_date}}
-
+    
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    
     try:
-        r = requests.post(url, headers=headers, json=payload, timeout=12)
-        res = r.json()
-        if "errors" in res and res["errors"]:
-            return None, None, None, f"Błąd Cloudflare: {res['errors'][0].get('message', 'Nieznany błąd')}"
-        
-        groups = res.get("data", {}).get("viewer", {}).get("zones", [{}])[0].get("httpRequests1dGroups", [])
-        if not groups:
-            return None, None, None, "Brak danych w wybranym okresie."
-        
-        curr_uniques, curr_reqs, curr_threats, curr_bytes = 0, 0, 0, 0
-        prev_uniques, prev_reqs, prev_threats, prev_bytes = 0, 0, 0, 0
-        
-        curr_daily = {}
-        prev_daily = {}
-        
-        for g in groups:
-            d = g["dimensions"]["date"]
-            u = g["uniq"]["uniques"]
-            req = g["sum"]["requests"]
-            thr = g["sum"]["threats"]
-            byt = g["sum"]["bytes"]
+        resp = requests.post(
+            "https://api.cloudflare.com/client/v4/graphql",
+            headers=headers,
+            json={"query": query, "variables": {"zoneTag": zone_id, "startDate": start_date, "endDate": end_date}},
+            timeout=15,
+        )
+        data = resp.json()
+        if data.get("errors"):
+            return None, None, None, data["errors"][0].get("message", "Błąd GraphQL")
             
-            if is_today:
-                if d == split_date:
-                    curr_uniques += u
-                    curr_reqs += req
-                    curr_threats += thr
-                    curr_bytes += byt
-                elif d == start_date:
-                    prev_uniques += u
-                    prev_reqs += req
-                    prev_threats += thr
-                    prev_bytes += byt
-            else:
-                if d >= split_date:
-                    curr_uniques += u
-                    curr_reqs += req
-                    curr_threats += thr
-                    curr_bytes += byt
-                    curr_daily[d] = req
-                else:
-                    prev_uniques += u
-                    prev_reqs += req
-                    prev_threats += thr
-                    prev_bytes += byt
-                    prev_daily[d] = req
-
-        data = {
-            "uniques": curr_uniques,
-            "requests": curr_reqs,
-            "threats": curr_threats,
-            "bandwidth_mb": round(curr_bytes / (1024 * 1024), 2),
-        }
-        prev_data = {
-            "uniques": prev_uniques,
-            "requests": prev_reqs,
-            "threats": prev_threats,
-            "bandwidth_mb": round(prev_bytes / (1024 * 1024), 2),
-        }
-
+        zones = (data.get("data") or {}).get("viewer", {}).get("zones", [])
+        if not zones or not zones[0].get("httpRequests1dGroups"):
+            return {"uniques": 0, "requests": 0, "pageviews": 0, "threats": 0, "bandwidth_mb": 0}, {}, [], None
+            
+        groups = zones[0]["httpRequests1dGroups"]
+        curr_groups = [g for g in groups if g["dimensions"]["date"] >= split_date]
+        prev_groups = [g for g in groups if g["dimensions"]["date"] < split_date]
+        
+        def agg(g_list):
+            return {
+                "uniques": sum(g.get("uniq", {}).get("uniques", 0) for g in g_list),
+                "requests": sum(g.get("sum", {}).get("requests", 0) for g in g_list),
+                "pageviews": sum(g.get("sum", {}).get("pageViews", 0) for g in g_list),
+                "threats": sum(g.get("sum", {}).get("threats", 0) for g in g_list),
+                "bandwidth_mb": round(sum(g.get("sum", {}).get("bytes", 0) for g in g_list) / (1024 * 1024), 2),
+            }
+            
+        curr = agg(curr_groups)
+        prev = agg(prev_groups)
+        
         deltas = {
-            "uniques": f"{calc_delta(data['uniques'], prev_data['uniques'])} (było: {prev_data['uniques']:,})",
-            "requests": f"{calc_delta(data['requests'], prev_data['requests'])} (było: {prev_data['requests']:,})",
-            "threats": f"{calc_delta(data['threats'], prev_data['threats'])} (było: {prev_data['threats']:,})",
-            "bandwidth": f"{calc_delta(data['bandwidth_mb'], prev_data['bandwidth_mb'])} (było: {prev_data['bandwidth_mb']} MB)",
+            "uniques": f"{calc_delta(curr['uniques'], prev['uniques'])} (było: {prev['uniques']:,})",
+            "requests": f"{calc_delta(curr['requests'], prev['requests'])} (było: {prev['requests']:,})",
+            "bandwidth": f"{calc_delta(curr['bandwidth_mb'], prev['bandwidth_mb'])} (było: {prev['bandwidth_mb']} MB)",
+            "threats": f"{curr['threats'] - prev['threats']:+d} (było: {prev['threats']})",
         }
         
-        comparison = []
-        if not is_today and curr_daily:
-            curr_sorted_dates = sorted(curr_daily.keys())
-            prev_sorted_dates = sorted(prev_daily.keys())
-            for i, c_date in enumerate(curr_sorted_dates):
-                p_req = prev_daily.get(prev_sorted_dates[i], 0) if i < len(prev_sorted_dates) else 0
-                p_date = prev_sorted_dates[i] if i < len(prev_sorted_dates) else ""
-                comparison.append({
-                    "Dzień": f"Dzień {i+1} ({c_date[-5:]})",
-                    "Bieżący okres": curr_daily[c_date],
-                    "Poprzedni okres": p_req,
-                    "Data bieżąca": c_date,
-                    "Data poprzednia": p_date,
-                })
-
-        return data, deltas, comparison, None
+        comparison_daily = []
+        max_len = max(len(curr_groups), len(prev_groups))
+        for i in range(max_len):
+            cg = curr_groups[i] if i < len(curr_groups) else None
+            pg = prev_groups[i] if i < len(prev_groups) else None
+            
+            c_date = cg.get("dimensions", {}).get("date") if cg else ""
+            p_date = pg.get("dimensions", {}).get("date") if pg else ""
+            
+            comparison_daily.append({
+                "Dzień": f"Dzień {i+1}" if not is_today else "Dzisiaj",
+                "Bieżący okres": cg.get("sum", {}).get("requests", 0) if cg else 0,
+                "Poprzedni okres": pg.get("sum", {}).get("requests", 0) if pg else 0,
+                "Data bieżąca": c_date,
+                "Data poprzednia": p_date,
+            })
+        
+        return curr, deltas, comparison_daily, None
     except Exception as e:
-        return None, None, None, f"Błąd połączenia z Cloudflare: {str(e)}"
+        return None, None, None, str(e)
 
-# --- GOOGLE ANALYTICS 4 Z OBSŁUGĄ "DZIŚ" ORAZ PORÓWNANIEM ---
+# --- GOOGLE ANALYTICS 4 Z OBSŁUGĄ "DZIŚ" ---
 @st.cache_data(ttl=300)
 def fetch_ga4_data(days=7, is_today=False):
     if "gcp_service_account" not in st.secrets or "GA4_PROPERTY_ID" not in st.secrets:
-        return None, None, None, None, None, "Brak poświadczeń GA4"
+        return None, None, None, None, None, [], "Brak poświadczeń GA4"
     
     try:
         sa_info = dict(st.secrets["gcp_service_account"])
@@ -606,9 +673,63 @@ def fetch_ga4_data(days=7, is_today=False):
         ))
         devices = [{"Urządzenie": r.dimension_values[0].value, "Sesje": int(r.metric_values[0].value)} for r in devices_res.rows]
 
-        return summary, deltas, cities, sources, devices, None
+        # 6. DZIENNIK OSTATNICH WEJŚĆ (KROK PO KROKU)
+        visitor_log = []
+        try:
+            log_req = RunReportRequest(
+                property=f"properties/{property_id}",
+                dimensions=[
+                    Dimension(name="dateHourMinute"),
+                    Dimension(name="city"),
+                    Dimension(name="country"),
+                    Dimension(name="operatingSystem"),
+                    Dimension(name="deviceCategory"),
+                    Dimension(name="sessionSourceMedium"),
+                    Dimension(name="pagePath"),
+                ],
+                metrics=[
+                    Metric(name="activeUsers"),
+                    Metric(name="screenPageViews"),
+                    Metric(name="userEngagementDuration"),
+                ],
+                order_bys=[OrderBy(dimension=OrderBy.DimensionOrderBy(dimension_name="dateHourMinute"), desc=True)],
+                limit=200,
+                date_ranges=[curr_range],
+            )
+            log_res = client.run_report(log_req)
+            for r in log_res.rows:
+                dt_raw = r.dimension_values[0].value
+                c_city = r.dimension_values[1].value
+                c_country = r.dimension_values[2].value
+                os_val = r.dimension_values[3].value
+                dev_val = r.dimension_values[4].value
+                sm_val = r.dimension_values[5].value
+                page_val = r.dimension_values[6].value
+
+                views_cnt = int(r.metric_values[1].value) if len(r.metric_values) > 1 else 1
+                eng_sec = float(r.metric_values[2].value) if len(r.metric_values) > 2 else 0.0
+
+                c_name_pl, c_flag = get_country_info(c_country)
+                if c_city and c_city != "(not set)":
+                    loc_str = f"{c_city}, {c_name_pl} {c_flag}"
+                else:
+                    loc_str = f"Nieznane miasto ({c_name_pl}) {c_flag}"
+
+                visitor_log.append({
+                    "Data i godzina": format_ga_datetime(dt_raw),
+                    "Lokalizacja": loc_str,
+                    "System i urządzenie": format_os_device(os_val, dev_val),
+                    "Skąd przyszedł": format_source_medium(sm_val),
+                    "Oglądana strona": format_page_path(page_val),
+                    "Czas na stronie": format_duration(eng_sec),
+                    "Odsłony": views_cnt,
+                })
+        except Exception:
+            visitor_log = []
+
+        return summary, deltas, cities, sources, devices, visitor_log, None
     except Exception as e:
-        return None, None, None, None, None, str(e)
+        return None, None, None, None, None, [], str(e)
 
 # --- NAGŁÓWEK DASHBOARDU ---
 col_head, col_filter = st.columns([3, 1])
@@ -790,7 +911,7 @@ if not rt_err:
 
 # Pobieranie danych historycznych
 cf_data, cf_deltas, cf_comparison, cf_err = fetch_cloudflare_data(days, is_today)
-ga_summary, ga_deltas, ga_cities, ga_sources, ga_devices, ga_err = fetch_ga4_data(days, is_today)
+ga_summary, ga_deltas, ga_cities, ga_sources, ga_devices, ga_visitor_log, ga_err = fetch_ga4_data(days, is_today)
 
 # --- SEKCJA GOOGLE ANALYTICS 4 ---
 st.markdown("### 👥 Użytkownicy i zachowanie (Google Analytics 4)")
@@ -906,6 +1027,32 @@ if ga_cities:
         hide_index=True,
         use_container_width=True,
     )
+
+# --- DZIENNIK OSTATNICH WEJŚĆ (KROK PO KROKU) ---
+st.markdown("---")
+st.markdown("### 📋 Dziennik ostatnich wejść — krok po kroku")
+st.caption("Chronologiczna historia pojedynczych wizyt: dokładna godzina, miasto, system (iPhone/Android/Windows), dokładne źródło wejścia, oglądana wersja językowa oraz czas spędzony na stronie.")
+
+if ga_visitor_log:
+    df_log = pd.DataFrame(ga_visitor_log)
+    search_query = st.text_input(
+        "🔍 Filtruj dziennik (np. wpisz miasto, iPhone, Android, Facebook, ChatGPT, DE, EN...):",
+        value="",
+        placeholder="Wpisz szukaną frazę, aby przefiltrować wizyty..."
+    )
+    if search_query.strip():
+        q = search_query.strip().lower()
+        mask = df_log.astype(str).apply(lambda col: col.str.lower().str.contains(q, na=False)).any(axis=1)
+        df_log = df_log[mask]
+
+    st.dataframe(
+        df_log,
+        hide_index=True,
+        use_container_width=True,
+        height=420,
+    )
+else:
+    st.info("Brak szczegółowych wpisów w dzienniku dla wybranego okresu.")
 
 # --- ŹRÓDŁA I URZĄDZENIA ---
 st.markdown("---")
