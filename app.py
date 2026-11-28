@@ -259,11 +259,44 @@ CITY_COORDS = {
     "piaseczno": (52.0743, 21.0267), "ciechanow": (52.8794, 20.6186), "ciechanów": (52.8794, 20.6186),
     "sierpc": (52.8550, 19.6738), "gostynin": (52.4287, 19.4627), "kutno": (52.2327, 19.3644),
     "lowicz": (52.1069, 19.9469), "łowicz": (52.1069, 19.9469),
+    "krasnystaw": (50.9844, 23.1687), "brzeszcze": (49.9806, 19.1519),
+    "stary sacz": (49.5626, 20.6363), "stary sącz": (49.5626, 20.6363),
+    "oswiecim": (50.0344, 19.2104), "oświęcim": (50.0344, 19.2104),
+    "chrzanow": (50.1355, 19.4022), "chrzanów": (50.1355, 19.4022),
+    "olkusz": (50.2813, 19.5597), "wieliczka": (49.9871, 20.0648),
+    "bochnia": (49.9691, 20.4303), "brzesko": (49.9689, 20.6061),
+    "nowy targ": (49.4775, 20.0321), "zakopane": (49.2992, 19.9496),
+    "wadowice": (49.8834, 19.4928), "zywiec": (49.6853, 19.1924), "żywiec": (49.6853, 19.1924),
+    "cieszyn": (49.7513, 18.6321), "pszczyna": (49.9781, 18.9419),
+    "mikolow": (50.1695, 18.9041), "mikołów": (50.1695, 18.9041),
+    "bedzin": (50.3247, 19.1292), "będzin": (50.3247, 19.1292),
+    "czeladz": (50.3156, 19.0706), "czeladź": (50.3156, 19.0706),
+    "zawiercie": (50.4878, 19.4168), "tarnowskie gory": (50.4437, 18.8565), "tarnowskie góry": (50.4437, 18.8565),
+    "wodzislaw slaski": (50.0033, 18.4622), "wodzisław śląski": (50.0033, 18.4622),
+    "raciborz": (50.0919, 18.2198), "racibórz": (50.0919, 18.2198),
+    "zory": (50.0453, 18.6948), "żory": (50.0453, 18.6948),
+    "knurow": (50.2216, 18.6706), "knurów": (50.2216, 18.6706),
+    "bilgoraj": (50.5411, 22.7220), "biłgoraj": (50.5411, 22.7220),
+    "krasnik": (50.9242, 22.2272), "kraśnik": (50.9242, 22.2272),
+    "pulawy": (51.4166, 21.9694), "puławy": (51.4166, 21.9694),
+    "swidnik": (51.2191, 22.6967), "świdnik": (51.2191, 22.6967),
+    "lukow": (51.9267, 22.3828), "łuków": (51.9267, 22.3828),
+    "biala podlaska": (52.0324, 23.1165), "biała podlaska": (52.0324, 23.1165),
+    "lubartow": (51.4631, 22.6083), "lubartów": (51.4631, 22.6083),
+    "dresden": (51.0504, 13.7373), "drezno": (51.0504, 13.7373),
+    "helsinki": (60.1699, 24.9384), "jyvaskyla": (62.2426, 25.7473), "jyväskylä": (62.2426, 25.7473),
+    "gavle": (60.6749, 17.1413), "gävle": (60.6749, 17.1413),
     "berlin": (52.5200, 13.4050), "london": (51.5074, -0.1278), "londyn": (51.5074, -0.1278),
     "frankfurt": (50.1109, 8.6821), "vienna": (48.2082, 16.3738), "wiedeń": (48.2082, 16.3738),
     "prague": (50.0755, 14.4378), "praga": (50.0755, 14.4378),
     "kyiv": (50.4501, 30.5234), "kijów": (50.4501, 30.5234),
 }
+
+# --- TRWAŁY BUFOR PAMIĘCI REAL-TIME (POMOST DLA OPÓŹNIEŃ INDEKSOWANIA GA4) ---
+@st.cache_resource
+def get_realtime_memory_store():
+    # Słownik przechowujący przechwycone wejścia z bufora Real-Time zanim Google dopisze je do bazy dziennej (lag 2-6h)
+    return {}
 
 # --- KONFIGURACJA STRONY ---
 st.set_page_config(
@@ -363,12 +396,20 @@ def fetch_ga4_realtime():
                 _, flag = get_country_info(c_country)
                 active_cities.append(f"{cname} {flag} ({users_count})")
 
-        # 2. Raport minutowy: szczegółowy rozkład co do minuty z miastem i urządzeniem
+        # 2. Raport minutowy: szczegółowy rozkład co do minuty z miastem i urządzeniem + zapis do trwałego bufora pamięci
         minutes_data = {m: [] for m in range(30)}
+        rt_store = get_realtime_memory_store()
+        now_pl = datetime.utcnow() + timedelta(hours=1)
+        today_prefix = now_pl.strftime("%Y%m%d")
+        # Oczyść wpisy starsze niż 24h
+        for k in list(rt_store.keys()):
+            if not k.startswith(today_prefix):
+                rt_store.pop(k, None)
+
         try:
             req_min = RunRealtimeReportRequest(
                 property=f"properties/{property_id}",
-                metrics=[Metric(name="activeUsers")],
+                metrics=[Metric(name="activeUsers"), Metric(name="screenPageViews")],
                 dimensions=[
                     Dimension(name="minutesAgo"),
                     Dimension(name="city"),
@@ -386,6 +427,7 @@ def fetch_ga4_realtime():
                 ccountry = r.dimension_values[2].value
                 device = r.dimension_values[3].value if len(r.dimension_values) > 3 else ""
                 u_cnt = int(r.metric_values[0].value) if r.metric_values else 0
+                v_cnt = int(r.metric_values[1].value) if len(r.metric_values) > 1 else u_cnt
 
                 dev_lower = device.lower()
                 if "mobile" in dev_lower:
@@ -408,6 +450,27 @@ def fetch_ga4_realtime():
                         "device": dev_label,
                         "users": u_cnt,
                     })
+
+                    # Zapisz wizytę do trwałego bufora pamięci (klucz w oknach 20-minutowych dla miasta i urządzenia)
+                    visit_dt = now_pl - timedelta(minutes=m_ago)
+                    bucket_20m = visit_dt.strftime("%Y%m%d%H") + f"{(visit_dt.minute // 20) * 20:02d}"
+                    city_clean = cname if (cname and cname != "(not set)") else "Nieznane miasto"
+                    store_key = f"{bucket_20m}_{city_clean}_{ccountry}_{dev_lower}"
+                    dt_exact = visit_dt.strftime("%Y%m%d%H%M")
+                    if store_key not in rt_store:
+                        rt_store[store_key] = {
+                            "dt_raw": dt_exact,
+                            "city": city_clean,
+                            "country": ccountry,
+                            "device": device or "desktop",
+                            "users": u_cnt,
+                            "views": max(1, v_cnt),
+                        }
+                    else:
+                        if dt_exact > rt_store[store_key]["dt_raw"]:
+                            rt_store[store_key]["dt_raw"] = dt_exact
+                        rt_store[store_key]["users"] = max(rt_store[store_key]["users"], u_cnt)
+                        rt_store[store_key]["views"] = max(rt_store[store_key]["views"], v_cnt)
         except Exception:
             # Fallback bez wymiaru deviceCategory
             try:
@@ -447,7 +510,7 @@ def fetch_ga4_realtime():
         return 0, [], {}, str(e)
 
 # --- CLOUDFLARE Z OBSŁUGĄ "DZIŚ" ORAZ OKRESÓW WSTECZ ---
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60)
 def fetch_cloudflare_data(days=7, is_today=False):
     if "CF_API_TOKEN" not in st.secrets or "CF_ZONE_ID" not in st.secrets:
         return None, None, None, "Brak klucza CF_API_TOKEN lub CF_ZONE_ID"
@@ -483,47 +546,42 @@ def fetch_cloudflare_data(days=7, is_today=False):
     }
     """
     
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     
     try:
-        resp = requests.post(
+        response = requests.post(
             "https://api.cloudflare.com/client/v4/graphql",
-            headers=headers,
             json={"query": query, "variables": {"zoneTag": zone_id, "startDate": start_date, "endDate": end_date}},
-            timeout=15,
+            headers=headers,
+            timeout=10
         )
-        data = resp.json()
-        if data.get("errors"):
-            return None, None, None, data["errors"][0].get("message", "Błąd GraphQL")
-            
-        zones = (data.get("data") or {}).get("viewer", {}).get("zones", [])
-        if not zones or not zones[0].get("httpRequests1dGroups"):
-            return {"uniques": 0, "requests": 0, "pageviews": 0, "threats": 0, "bandwidth_mb": 0}, {}, [], None
-            
-        groups = zones[0]["httpRequests1dGroups"]
-        curr_groups = [g for g in groups if g["dimensions"]["date"] >= split_date]
-        prev_groups = [g for g in groups if g["dimensions"]["date"] < split_date]
+        res = response.json()
+        if res.get("errors"):
+            return None, None, None, f"Cloudflare: {res['errors'][0].get('message')}"
         
-        def agg(g_list):
-            return {
-                "uniques": sum(g.get("uniq", {}).get("uniques", 0) for g in g_list),
-                "requests": sum(g.get("sum", {}).get("requests", 0) for g in g_list),
-                "pageviews": sum(g.get("sum", {}).get("pageViews", 0) for g in g_list),
-                "threats": sum(g.get("sum", {}).get("threats", 0) for g in g_list),
-                "bandwidth_mb": round(sum(g.get("sum", {}).get("bytes", 0) for g in g_list) / (1024 * 1024), 2),
-            }
-            
-        curr = agg(curr_groups)
-        prev = agg(prev_groups)
+        groups = res.get("data", {}).get("viewer", {}).get("zones", [{}])[0].get("httpRequests1dGroups", [])
+        
+        curr_groups = [g for g in groups if g.get("dimensions", {}).get("date") >= split_date]
+        prev_groups = [g for g in groups if g.get("dimensions", {}).get("date") < split_date]
+        
+        curr = {
+            "requests": sum(g.get("sum", {}).get("requests", 0) for g in curr_groups),
+            "bandwidth_mb": round(sum(g.get("sum", {}).get("bytes", 0) for g in curr_groups) / (1024 * 1024), 2),
+            "uniques": sum(g.get("uniq", {}).get("uniques", 0) for g in curr_groups),
+            "threats": sum(g.get("sum", {}).get("threats", 0) for g in curr_groups),
+        }
+        prev = {
+            "requests": sum(g.get("sum", {}).get("requests", 0) for g in prev_groups),
+            "bandwidth_mb": round(sum(g.get("sum", {}).get("bytes", 0) for g in prev_groups) / (1024 * 1024), 2),
+            "uniques": sum(g.get("uniq", {}).get("uniques", 0) for g in prev_groups),
+            "threats": sum(g.get("sum", {}).get("threats", 0) for g in prev_groups),
+        }
         
         deltas = {
-            "uniques": f"{calc_delta(curr['uniques'], prev['uniques'])} (było: {prev['uniques']:,})",
             "requests": f"{calc_delta(curr['requests'], prev['requests'])} (było: {prev['requests']:,})",
             "bandwidth": f"{calc_delta(curr['bandwidth_mb'], prev['bandwidth_mb'])} (było: {prev['bandwidth_mb']} MB)",
-            "threats": f"{curr['threats'] - prev['threats']:+d} (było: {prev['threats']})",
+            "uniques": f"{calc_delta(curr['uniques'], prev['uniques'])} (było: {prev['uniques']:,})",
+            "threats": f"{calc_delta(curr['threats'], prev['threats'])} (było: {prev['threats']:,})",
         }
         
         comparison_daily = []
@@ -547,8 +605,8 @@ def fetch_cloudflare_data(days=7, is_today=False):
     except Exception as e:
         return None, None, None, str(e)
 
-# --- GOOGLE ANALYTICS 4 Z OBSŁUGĄ "DZIŚ" ---
-@st.cache_data(ttl=300)
+# --- GOOGLE ANALYTICS 4 Z OBSŁUGĄ "DZIŚ" ORAZ HYBRYDOWYM ŁĄCZENIEM BUFORA REAL-TIME ---
+@st.cache_data(ttl=60)
 def fetch_ga4_data(days=7, is_today=False):
     if "gcp_service_account" not in st.secrets or "GA4_PROPERTY_ID" not in st.secrets:
         return None, None, None, None, None, [], "Brak poświadczeń GA4"
@@ -708,8 +766,9 @@ def fetch_ga4_data(days=7, is_today=False):
         ))
         devices = [{"Urządzenie": r.dimension_values[0].value, "Sesje": int(r.metric_values[0].value)} for r in devices_res.rows]
 
-        # 6. DZIENNIK OSTATNICH WEJŚĆ (KROK PO KROKU)
+        # 6. DZIENNIK OSTATNICH WEJŚĆ (KROK PO KROKU) + HYBRYDOWE POŁĄCZENIE Z BUFOREM REAL-TIME
         visitor_log = []
+        indexed_city_hours = set()
         try:
             log_req = RunReportRequest(
                 property=f"properties/{property_id}",
@@ -744,6 +803,9 @@ def fetch_ga4_data(days=7, is_today=False):
                 views_cnt = int(r.metric_values[1].value) if len(r.metric_values) > 1 else 1
                 eng_sec = float(r.metric_values[2].value) if len(r.metric_values) > 2 else 0.0
 
+                if c_city and dt_raw:
+                    indexed_city_hours.add((c_city.strip().lower(), dt_raw[:10]))
+
                 c_name_pl, c_flag = get_country_info(c_country)
                 if c_city and c_city != "(not set)":
                     loc_str = f"{c_city}, {c_name_pl} {c_flag}"
@@ -762,9 +824,109 @@ def fetch_ga4_data(days=7, is_today=False):
                     "Czas na stronie": format_duration(eng_sec, is_bot=bot_flag),
                     "Odsłony": views_cnt,
                     "is_bot": bot_flag,
+                    "_sort_dt": dt_raw,
                 })
         except Exception:
             visitor_log = []
+
+        # 7. DOŁĄCZ ŚWIEŻE WIZYTY Z BUFORA REAL-TIME, KTÓRYCH GOOGLE JESZCZE NIE ZAINDEKSOWAŁ W RAPORCIE DZIENNYM (LAG 2-6H)
+        rt_store = get_realtime_memory_store()
+        unindexed_users = 0
+        unindexed_views = 0
+        for s_key, item in list(rt_store.items()):
+            dt_raw = item["dt_raw"]
+            c_city = item["city"]
+            c_country = item["country"]
+            dev_val = item["device"]
+            u_cnt = item["users"]
+            v_cnt = item["views"]
+
+            # Sprawdź czy ta wizyta z tej godziny i miasta została już dopisana przez Google do tabeli dziennej
+            if (c_city.strip().lower(), dt_raw[:10]) in indexed_city_hours:
+                continue
+
+            unindexed_users += u_cnt
+            unindexed_views += v_cnt
+            c_name_pl, c_flag = get_country_info(c_country)
+            loc_str = f"{c_city}, {c_name_pl} {c_flag}" if c_city != "Nieznane miasto" else f"Nieznane miasto ({c_name_pl}) {c_flag}"
+
+            visitor_log.append({
+                "Data i godzina": format_ga_datetime(dt_raw),
+                "Kto to?": "🟢 Człowiek (Na żywo)",
+                "Lokalizacja": loc_str,
+                "System i urządzenie": format_os_device("", dev_val),
+                "Skąd przyszedł": "🟢 Wejście Live (w trakcie indeksacji GA4)",
+                "Oglądana strona": "🇵🇱 Strona główna (PL) [/]",
+                "Czas na stronie": "🟢 Aktywna / Świeża wizyta",
+                "Odsłony": v_cnt,
+                "is_bot": False,
+                "_sort_dt": dt_raw,
+            })
+
+            # Uzupełnij również Mapę i Ranking Miast o świeże wejście
+            if c_city != "Nieznane miasto":
+                city_key = f"{c_city}_{c_name_pl}"
+                if city_key not in city_groups:
+                    coords = CITY_COORDS.get(c_city.lower())
+                    if not coords and c_country.lower() in COUNTRY_DEFAULT_COORDS:
+                        coords = COUNTRY_DEFAULT_COORDS[c_country.lower()]
+                    city_groups[city_key] = {
+                        "Miasto": c_city,
+                        "Kraj": c_name_pl,
+                        "Flaga": c_flag,
+                        "Użytkownicy": u_cnt,
+                        "Sesje": u_cnt,
+                        "latest_date": dt_raw,
+                        "channels": {"Wejście Live (Na żywo)": u_cnt},
+                        "latitude": coords[0] if coords else None,
+                        "longitude": coords[1] if coords else None,
+                    }
+                else:
+                    city_groups[city_key]["Użytkownicy"] += u_cnt
+                    city_groups[city_key]["Sesje"] += u_cnt
+                    if dt_raw > city_groups[city_key]["latest_date"]:
+                        city_groups[city_key]["latest_date"] = dt_raw
+
+        if unindexed_users > 0:
+            # Przelicz listę miast oraz liczniki główne po dodaniu świeżych wizyt z bufora Live
+            cities = []
+            for ckey, cdata in city_groups.items():
+                top_channel_raw = max(cdata["channels"], key=cdata["channels"].get) if cdata["channels"] else "Inne"
+                top_channel = CHANNEL_TRANSLATION.get(top_channel_raw, top_channel_raw)
+                formatted_date = format_ga_datetime(cdata["latest_date"])
+                hover_html = (
+                    f"<b>📍 {cdata['Miasto']}, {cdata['Kraj']} {cdata['Flaga']}</b><br><br>"
+                    f"👥 <b>Odwiedzający:</b> {cdata['Użytkownicy']} osób<br>"
+                    f"🔄 <b>Liczba wizyt:</b> {cdata['Sesje']} sesji<br>"
+                    f"🕒 <b>Ostatnia wizyta:</b> {formatted_date}<br>"
+                    f"🎯 <b>Główne źródło:</b> {top_channel}"
+                )
+                cities.append({
+                    "Miasto": cdata["Miasto"],
+                    "Kraj": f"{cdata['Kraj']} {cdata['Flaga']}",
+                    "Użytkownicy": cdata["Użytkownicy"],
+                    "Sesje": cdata["Sesje"],
+                    "Kiedy": formatted_date,
+                    "Zrodlo": top_channel,
+                    "hover_text": hover_html,
+                    "latitude": cdata["latitude"],
+                    "longitude": cdata["longitude"],
+                })
+            cities = sorted(cities, key=lambda x: x["Użytkownicy"], reverse=True)
+
+            new_u = curr_vals[0] + unindexed_users
+            new_s = curr_vals[1] + unindexed_users
+            new_pv = curr_vals[2] + unindexed_views
+            summary["active_users"] = new_u
+            summary["sessions"] = new_s
+            summary["pageviews"] = new_pv
+            deltas["active_users"] = f"{calc_delta(new_u, prev_vals[0])} (było: {prev_vals[0]:,})"
+            deltas["sessions"] = f"{calc_delta(new_s, prev_vals[1])} (było: {prev_vals[1]:,})"
+            deltas["pageviews"] = f"{calc_delta(new_pv, prev_vals[2])} (było: {prev_vals[2]:,})"
+
+        visitor_log = sorted(visitor_log, key=lambda x: x.get("_sort_dt", ""), reverse=True)
+        for item in visitor_log:
+            item.pop("_sort_dt", None)
 
         return summary, deltas, cities, sources, devices, visitor_log, None
     except Exception as e:
